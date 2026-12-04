@@ -57,6 +57,7 @@ input{min-height:44px;border-radius:12px;border:2px solid var(--line);background
 .box p{margin:0;color:var(--mut)}
 .row{display:flex;gap:10px;flex-wrap:wrap}.row>input{flex:1 1 160px}
 .or{display:flex;align-items:center;gap:10px;color:var(--mut);font-weight:700}.or::before,.or::after{content:"";flex:1;height:2px;background:var(--line)}
+.opt{display:flex;align-items:center;gap:10px;font-weight:700;cursor:pointer;min-height:44px}.opt input{width:22px;height:22px;min-height:0;accent-color:var(--tray);flex:none}
 .err{color:var(--no);font-weight:700;min-height:1.5em;margin:0}
 .rules{font-size:15px;color:var(--mut);margin:0;padding-left:20px}
 @media(max-width:760px){.lobby{grid-template-columns:1fr}.hero{grid-template-columns:repeat(6,minmax(0,1fr));gap:5px;padding:10px}}
@@ -68,6 +69,7 @@ input{min-height:44px;border-radius:12px;border:2px solid var(--line);background
     <p>Two players, one board each. Pick a secret face, take turns asking yes-or-no questions, and flip down the faces that don't fit.</p>
     <label for="nm" style="font-weight:800">Your name</label>
     <input id="nm" maxlength="20" placeholder="e.g. Marcel" autocomplete="nickname">
+    <label class="opt"><input type="checkbox" id="chipsOpt" checked> Allow ready-made questions</label>
     <button class="b1" id="create">Create a new game</button>
     <div class="or">or join one</div>
     <div class="row"><input id="jc" maxlength="4" placeholder="Game code" style="text-transform:uppercase;letter-spacing:.15em"><button class="b2" id="join">Join</button></div>
@@ -200,13 +202,20 @@ const ls={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k
 let pid=ss.get('mf-pid');if(!pid){pid=Math.random().toString(36).slice(2,10);ss.set('mf-pid',pid)}
 let sound=ls.get('mf-sound')!=='off',AC=null;
 function audio(){if(!AC){try{AC=new (window.AudioContext||window.webkitAudioContext)()}catch(e){AC=null}}if(AC&&AC.state==='suspended')AC.resume().catch(()=>{});return AC}
-function beep(kind){if(!sound)return;const ac=audio();if(!ac)return;const seq={ask:[[660,0],[880,.14],[1100,.28]],yes:[[784,0],[1047,.13]],no:[[440,0],[330,.16]]}[kind]||[[700,0]];const t=ac.currentTime+.02;
-  for(const [f,d] of seq){const o=ac.createOscillator(),g=ac.createGain();o.type='triangle';o.frequency.value=f;g.gain.setValueAtTime(0,t+d);g.gain.linearRampToValueAtTime(.35,t+d+.02);g.gain.exponentialRampToValueAtTime(.001,t+d+.22);o.connect(g).connect(ac.destination);o.start(t+d);o.stop(t+d+.25)}}
+const TUNES={ask:[[660,0,.2],[880,.14,.2],[1100,.28,.25]],yes:[[784,0,.2],[1047,.13,.3]],no:[[440,0,.2],[330,.16,.3]],
+  win:[[523,0,.14],[659,.13,.14],[784,.26,.14],[1047,.39,.3],[784,.66,.12],[1047,.78,.55],[1319,.78,.55]],
+  lose:[[392,0,.3],[370,.32,.3],[349,.64,.3],[330,.96,.9],[247,.96,.9]]};
+function beep(kind){if(!sound)return;const ac=audio();if(!ac)return;const seq=TUNES[kind]||TUNES.yes,t=ac.currentTime+.03,lose=kind==='lose';
+  for(const [f,d,len] of seq){const o=ac.createOscillator(),g=ac.createGain();o.type=lose?'sine':'triangle';o.frequency.setValueAtTime(f,t+d);
+    if(lose&&len>.5)o.frequency.linearRampToValueAtTime(f*.94,t+d+len);
+    g.gain.setValueAtTime(0,t+d);g.gain.linearRampToValueAtTime(.32,t+d+.02);g.gain.setValueAtTime(.32,t+d+len*.6);g.gain.exponentialRampToValueAtTime(.001,t+d+len);
+    o.connect(g).connect(ac.destination);o.start(t+d);o.stop(t+d+len+.05)}}
 document.addEventListener('pointerdown',()=>audio(),{once:true});
 function sndLabel(){$('snd').textContent='Sound: '+(sound?'on':'off');$('snd').setAttribute('aria-pressed',String(sound))}
 $('snd').addEventListener('click',()=>{sound=!sound;ls.set('mf-sound',sound?'on':'off');sndLabel();if(sound)beep('yes')});sndLabel();
 const S={peer:null,conn:null,host:false,linked:false,code:null,g:null,slot:null,secret:null,flip:new Set(),pick:null,gmode:false,gsel:null,resolving:false,revealing:false,round:null,timer:null,retry:null,name:''};
 $('nm').value=ls.get('mf-name')||'';
+$('chipsOpt').checked=ls.get('mf-chips')!=='off';$('chipsOpt').addEventListener('change',e=>ls.set('mf-chips',e.target.checked?'on':'off'));
 const fromHash=(location.hash.match(/^#([A-Z]{4})$/)||[])[1];
 if(fromHash)$('jc').value=fromHash;
 const other=s=>s==='p1'?'p2':'p1';
@@ -217,7 +226,7 @@ if(!window.Peer)lerr('The connection library did not load. Check your internet c
 
 function myName(){const n=$('nm').value.trim().slice(0,20);if(!n){lerr('Type your name first.');$('nm').focus();return null}ls.set('mf-name',n);S.name=n;return n}
 function newCode(){const A='ABCDEFGHJKLMNPQRSTUVWXYZ';let c='';for(let i=0;i<4;i++)c+=A[Math.floor(Math.random()*A.length)];return c}
-function fresh(p1,p2,round){return{p1,p2:p2||null,ready:{p1:false,p2:false},q:null,log:[],guess:null,winner:null,result:null,reveal:{},round,turn:round%2?'p1':'p2'}}
+function fresh(p1,p2,round,chips){return{chips:chips!==false,p1,p2:p2||null,ready:{p1:false,p2:false},q:null,log:[],guess:null,winner:null,result:null,reveal:{},round,turn:round%2?'p1':'p2'}}
 function setHash(){try{history.replaceState(null,'','#'+S.code)}catch(e){location.hash=S.code}}
 function showGame(){$('lobby').style.display='none';$('game').style.display='grid'}
 function busyBtns(on){$('create').disabled=on;$('join').disabled=on}
@@ -227,7 +236,7 @@ function startHost(code,saved,tries=0){
   busyBtns(true);
   const peer=new Peer(PFX+code);S.peer=peer;
   peer.on('open',()=>{
-    S.host=true;S.code=code;S.g=saved||fresh({pid,name:S.name},null,1);S.slot='p1';
+    S.host=true;S.code=code;S.g=saved||fresh({pid,name:S.name},null,1,$('chipsOpt').checked);S.slot='p1';
     setHash();save();showGame();onState();busyBtns(false);
   });
   peer.on('connection',c=>{
@@ -267,7 +276,8 @@ function apply(a){
     case'guess':if(!g.q&&!g.guess&&!g.winner&&g.turn===a.s&&ch)g.guess={by:a.s,char:ch};break;
     case'resolve':if(g.guess&&g.guess.by!==a.s&&sec){const ok=g.guess.char===sec;g.winner=ok?g.guess.by:a.s;g.result={by:g.guess.by,char:g.guess.char,ok};g.guess=null;g.reveal[a.s]=sec}break;
     case'reveal':if(g.winner&&sec)g.reveal[a.s]=sec;break;
-    case'again':if(g.winner)S.g=fresh(g.p1,g.p2,(g.round||1)+1);break;
+    case'again':if(g.winner)S.g=fresh(g.p1,g.p2,(g.round||1)+1,g.chips!==false);break;
+    case'chips':if(a.s==='p1'&&!g.winner&&!(g.ready.p1&&g.ready.p2))g.chips=!!a.on;break;
     default:return;
   }
   save();broadcast();onState();
@@ -308,8 +318,8 @@ function onState(){
   if(!S.g)return;
   const g=S.g,qk=g.q?g.q.by+'|'+g.q.text:'',ln=(g.log||[]).length;
   if(S.round!==g.round){S.round=g.round;loadRound()}
-  else if(S.seen){if(qk&&qk!==S.qk)beep('ask');else if(ln>S.ln){beep(g.log[ln-1].ans?'yes':'no')}}
-  S.seen=true;S.qk=qk;S.ln=ln;
+  else if(S.seen){if(g.winner&&!S.won)beep(g.winner===S.slot?'win':'lose');else if(qk&&qk!==S.qk)beep('ask');else if(ln>S.ln){beep(g.log[ln-1].ans?'yes':'no')}}
+  S.seen=true;S.qk=qk;S.ln=ln;S.won=g.winner||null;
   duty();render();
 }
 function key(){return S.code+'-'+S.slot+'-'+S.g.round}
@@ -351,12 +361,14 @@ function render(){
     else if(g.guess)a=`<p class="status">Checking the guess…</p>`;
     else if(!mine)a=`<p class="status">${esc(pname(other(me)))} is thinking of a question.</p><p class="small">Tap faces to flip them down or back up.</p>`;
     else if(S.gmode)a=`<p class="status">${S.gsel?'Guess '+esc(byId[S.gsel].n)+'? A wrong guess loses.':'Tap a face on the board to guess.'}</p><div class="yn"><button class="b1" id="gok" ${S.gsel?'':'disabled'}>Make the guess</button><button class="b3" id="gx">Cancel</button></div>`;
-    else a=`<p class="status">Your turn. Ask a yes-or-no question.</p><form class="ask" id="askf"><input id="qt" maxlength="90" placeholder="Type your own question…" autocomplete="off"><button class="b1">Ask</button></form><div class="chips">${QS.map(t=>`<button type="button" data-q="${esc(t)}">${esc(t)}</button>`).join('')}</div><button class="b2" id="gm">I know who it is: make a guess</button>`;
+    else a=`<p class="status">Your turn. Ask a yes-or-no question.</p><form class="ask" id="askf"><input id="qt" maxlength="90" placeholder="Type your own question…" autocomplete="off"><button class="b1">Ask</button></form>${g.chips!==false?`<p class="small">Or tap a ready-made question:</p><div class="chips">${QS.map(t=>`<button type="button" data-q="${esc(t)}">${esc(t)}</button>`).join('')}</div>`:'<p class="small">In this game, questions must be typed.</p>'}<button class="b2" id="gm">I know who it is: make a guess</button>`;
   }
   else if(ph==='over'){
     const w=g.winner===me,r=g.result,rc=r&&byId[r.char];
     a=`<p class="win">${w?'You win!':esc(pname(g.winner))+' wins!'}</p><p class="small">${r?esc(pname(r.by))+' guessed '+(rc?esc(rc.n):'')+(r.ok?', and it was right.':', and it was wrong.'):''}</p><div class="reveal">${['p1','p2'].map(s=>{const c=g.reveal&&byId[g.reveal[s]];return`<div>${c?face(c):''}${esc(pname(s))}${c?' had '+c.n:' (revealing…)'}</div>`}).join('')}</div><button class="b1" id="again">Play again</button>`;
   }
+  if(S.host&&(ph==='wait'||ph==='pick'))a+=`<label class="opt"><input type="checkbox" id="chipsLive" ${g.chips!==false?'checked':''}> Allow ready-made questions</label>`;
+  else if(ph==='wait'||ph==='pick')a+=`<p class="small">Ready-made questions: ${g.chips!==false?'allowed':'off, type your own'}.</p>`;
   if(off)a=`<p class="err">${S.host?'Your friend is disconnected. They can reopen the invite link to come back.':'Lost the connection to your friend. Reconnecting…'}</p>`+a;
   $('act').innerHTML=a;
   $('log').innerHTML=(g.log||[]).length?g.log.slice().reverse().map(l=>`<li><span><b>${esc(pname(l.by))}:</b> ${esc(l.text)}</span><span class="ans ${l.ans?'Y':'N'}">${l.ans?'Yes':'No'}</span></li>`).join(''):'<li><span class="small">No questions yet.</span></li>';
@@ -379,6 +391,7 @@ $('act').addEventListener('click',async e=>{
   if(b.id==='gok'&&S.gsel){const c=S.gsel;S.gmode=false;S.gsel=null;act({k:'guess',char:c});render();return}
   if(b.id==='again'){act({k:'again'});return}
 });
+$('act').addEventListener('change',e=>{if(e.target.id==='chipsLive')act({k:'chips',on:e.target.checked})});
 $('act').addEventListener('submit',e=>{e.preventDefault();const t=$('qt').value.trim().slice(0,90);if(t)act({k:'ask',text:t})});
 
 function cleanup(keepLobby){
